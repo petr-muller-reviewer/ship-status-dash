@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Review: PR #100 — ship-status-dash</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; font-size: 15px; line-height: 1.6; color: #24292e; background: #f6f8fa; }
+  .container { max-width: 900px; margin: 32px auto; padding: 0 24px 64px; }
+  h1 { font-size: 22px; font-weight: 600; margin-bottom: 6px; }
+  h2 { font-size: 17px; font-weight: 600; margin: 32px 0 12px; border-bottom: 1px solid #e1e4e8; padding-bottom: 6px; }
+  h3 { font-size: 14px; font-weight: 600; margin: 16px 0 6px; }
+  p { margin-bottom: 10px; }
+  a { color: #0366d6; text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  code { font-family: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace; font-size: 13px; background: #f0f0f0; border-radius: 3px; padding: 1px 5px; }
+  pre { font-family: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace; font-size: 13px; background: #f6f8fa; border: 1px solid #e1e4e8; border-radius: 6px; padding: 14px 16px; overflow-x: auto; margin: 10px 0; line-height: 1.5; }
+  ul { padding-left: 22px; margin-bottom: 10px; }
+  li { margin-bottom: 5px; }
+
+  .header-block { background: #fff; border: 1px solid #e1e4e8; border-radius: 8px; padding: 20px 24px; margin-bottom: 24px; }
+  .header-block .meta { color: #586069; font-size: 13px; margin-top: 8px; }
+  .header-block .meta span { margin-right: 18px; }
+
+  .verdict-block { border-radius: 8px; padding: 16px 20px; margin-bottom: 8px; }
+  .verdict-block.request-changes { background: #fff5f5; border: 1px solid #f5c6cb; }
+  .verdict-block .verdict-label { font-weight: 700; font-size: 14px; text-transform: uppercase; letter-spacing: 0.04em; color: #c0392b; margin-bottom: 6px; }
+
+  .finding { background: #fff; border: 1px solid #e1e4e8; border-radius: 8px; padding: 16px 20px; margin-bottom: 14px; }
+  .finding .severity { display: inline-block; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; border-radius: 3px; padding: 2px 7px; margin-bottom: 8px; }
+  .severity.blocking   { background: #ffeef0; color: #86181d; border: 1px solid #f9c0c5; }
+  .severity.should-fix { background: #fff3cd; color: #856404; border: 1px solid #ffd970; }
+  .severity.nit        { background: #e8f4fd; color: #0550ae; border: 1px solid #b6d8f8; }
+  .severity.question   { background: #f0f0f0; color: #444d56; border: 1px solid #d1d5da; }
+  .finding .where { font-size: 13px; color: #586069; margin-bottom: 8px; }
+  .finding .concern { margin-bottom: 10px; }
+
+  .checked-list li::marker { color: #28a745; }
+  .section-box { background: #fff; border: 1px solid #e1e4e8; border-radius: 8px; padding: 16px 20px; }
+</style>
+</head>
+<body>
+<div class="container">
+
+  <!-- Header -->
+  <div class="header-block">
+    <h1><a href="https://github.com/openshift-eng/ship-status-dash/pull/100">PR #100: Merge flapping outages by reopening recently-closed outages on recurring probe failures</a></h1>
+    <div class="meta">
+      <span><strong>Repo:</strong> openshift-eng/ship-status-dash</span>
+      <span><strong>Author:</strong> arnavmeduri</span>
+      <span><strong>Base:</strong> main</span>
+      <span><strong>+254 / -15</strong> across 6 files</span>
+    </div>
+    <div class="meta">
+      <span><strong>Head SHA:</strong> <code>dabb1872ad67069b8a3d2fb6e68382d090aa055f</code></span>
+      <span><strong>Reviewed:</strong> 2026-05-26T17:56:18Z</span>
+    </div>
+  </div>
+
+  <!-- Verdict -->
+  <div class="verdict-block request-changes">
+    <div class="verdict-label">Request Changes</div>
+    <p>The core mechanism is correct and the layering follows project conventions, but the reopen path silently drops any reasons from the incoming failure that don't already appear on the old outage — users of a reopened outage will see stale probe-failure details. That should be addressed before merging. The PR description also contains a stale "24 hours" figure that has since been changed to 1 hour in code.</p>
+  </div>
+
+  <!-- What this PR does -->
+  <h2>What this PR does</h2>
+  <div class="section-box">
+    <ul>
+      <li>Adds <code>GetRecentlyClosedOutagesCreatedBy</code> to the outage repository, manager interface, and both mocks — queries outages closed within a configurable lookback window with Reasons preloaded.</li>
+      <li>Introduces a <code>flapWindow</code> constant (1 hour) and a <code>findReopenableOutage</code> helper that finds the most-recent closed outage sharing at least one <code>Type + Check</code> pair with the incoming report.</li>
+      <li>When a matching recent outage is found, clears its <code>EndTime</code> and updates <code>Severity</code>, then calls <code>UpdateOutage</code> instead of <code>CreateOutage</code>.</li>
+      <li>Adds four unit tests covering: reopen on probe match, no-match creates new outage, outside-window creates new outage (via custom mock fn), and DB error propagation.</li>
+    </ul>
+  </div>
+
+  <!-- Findings -->
+  <h2>Findings</h2>
+
+  <div class="finding">
+    <span class="severity should-fix">Should fix</span>
+    <h3>Reasons not refreshed on reopen</h3>
+    <div class="where"><code>cmd/dashboard/component_monitoring_report.go:171–183</code></div>
+    <div class="concern">
+      <p>Only <code>EndTime</code> and <code>Severity</code> are updated on the reopened outage. The preloaded <code>Reasons</code> slice is never written back. <code>UpdateOutage</code> → <code>SaveOutage</code> → <code>db.Save(outage)</code> only persists Outage-level columns — the <code>Reasons</code> association is untouched. If the incoming failure has additional reasons beyond the single overlapping one, they are silently dropped. Users looking at a reopened outage see stale reasons from its original creation, not the current probe failure.</p>
+      <p>Contrast with <code>CreateOutage</code>, which explicitly calls <code>outageRepo.CreateReason</code> for each reason in the incoming report. A similar step is needed on reopen (or at minimum a documented decision that reasons are immutable after creation).</p>
+    </div>
+    <pre>recentOutage.EndTime = sql.NullTime{Valid: false}
+recentOutage.Severity = severity
+if err := p.outageManager.UpdateOutage(recentOutage, req.ComponentMonitor); err != nil {
+    // Reasons from status.Reasons are never attached to recentOutage here
+</pre>
+  </div>
+
+  <div class="finding">
+    <span class="severity nit">Nit</span>
+    <h3>Stale "24 hours" in PR description</h3>
+    <div class="where">PR description body</div>
+    <div class="concern">
+      <p>The description states <em>"The lookback window is configurable via the <code>flapWindow</code> constant (currently set to 24 hours)"</em>. Commit <code>0257c47</code> changed it to 1 hour without updating the description. The code is correct; the description is misleading.</p>
+    </div>
+    <pre>// in component_monitoring_report.go
+flapWindow = 1 * time.Hour   // was 24h in earlier commit</pre>
+  </div>
+
+  <div class="finding">
+    <span class="severity question">Question</span>
+    <h3><code>ConfirmedAt</code> not re-evaluated on reopen</h3>
+    <div class="where"><code>cmd/dashboard/component_monitoring_report.go:171–183</code></div>
+    <div class="concern">
+      <p>New outage creation sets <code>ConfirmedAt</code> based on <code>subComponent.RequiresConfirmation</code>. The reopen path skips this entirely, so the reopened outage retains whatever <code>ConfirmedAt</code> the original outage had. If the sub-component's <code>RequiresConfirmation</code> setting changed between the original creation and the reopen, the reopened outage will have an inconsistent confirmation state. Is this intentional?</p>
+    </div>
+    <pre>// new outage path — sets ConfirmedAt
+if !subComponent.RequiresConfirmation {
+    outage.ConfirmedAt = sql.NullTime{Time: now, Valid: true}
+}
+// reopen path — ConfirmedAt inherited unchanged from recentOutage</pre>
+  </div>
+
+  <!-- Things checked -->
+  <h2>Things I checked and was fine with</h2>
+  <div class="section-box">
+    <ul class="checked-list">
+      <li><strong>Error handling is consistent with existing patterns.</strong> Query failure in <code>findReopenableOutage</code> returns error (same as <code>GetActiveOutagesCreatedBy</code> at line 122); write failure in <code>UpdateOutage</code> uses <code>continue</code> (same as <code>CreateOutage</code> at line 208).</li>
+      <li><strong>DB column vs slug naming is correct.</strong> The query filters <code>component_name = ?</code> and <code>sub_component_name = ?</code> using <code>status.ComponentSlug</code>/<code>status.SubComponentSlug</code> — exactly how <code>CreateOutage</code> stores them in the Outage struct. The lookup will find the right rows.</li>
+      <li><strong>Audit logging is preserved.</strong> <code>UpdateOutage</code> → <code>SaveOutage</code> → <code>db.Save</code> with <code>types.CurrentUserKey</code> in context triggers GORM hooks; reopen operations appear in the audit log.</li>
+      <li><strong>Result ordering + iteration is correct.</strong> <code>GetRecentlyClosedOutagesCreatedBy</code> orders by <code>end_time DESC</code>; <code>findReopenableOutage</code> returns the first reason-overlapping outage, which will be the most recent one.</li>
+      <li><strong>Both mock implementations follow existing mock patterns exactly.</strong> <code>mock_outage_manager.go</code> and <code>repositories/mock.go</code> both support a custom fn override, a static error, and a static result list — the same three-tier pattern used for all existing mocks.</li>
+      <li><strong>Test coverage is solid for the happy and error paths.</strong> Four cases including the outside-window case (using <code>GetRecentlyClosedOutagesCreatedByFn</code> to simulate the DB filtering behaviour) adequately cover the new logic.</li>
+    </ul>
+  </div>
+
+  <!-- Open questions -->
+  <h2>Open questions for the author</h2>
+  <div class="section-box">
+    <ul>
+      <li>Should the reasons on the reopened outage be updated to reflect the current failure? <code>CreateOutage</code> always records the current <code>status.Reasons</code> — should <code>UpdateOutage</code> do the same when called from the reopen path, or are reasons intentionally immutable after creation?</li>
+      <li>If a sub-component's <code>RequiresConfirmation</code> is changed after an outage is created, should reopening that outage re-evaluate confirmation? Or is the historical <code>ConfirmedAt</code> intentionally preserved?</li>
+      <li>The description calls <code>flapWindow</code> "configurable" — is there a plan to make it runtime-configurable (e.g., per-component or via config file), or should the description just say it's a compile-time constant?</li>
+    </ul>
+  </div>
+
+</div>
+</body>
+</html>
