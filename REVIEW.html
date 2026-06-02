@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Review: openshift-eng/ship-status-dash#104</title>
+<style>
+  body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; line-height: 1.6; max-width: 900px; margin: 0 auto; padding: 2rem; color: #1a1a1a; background: #fafafa; }
+  h1 { font-size: 1.5rem; border-bottom: 2px solid #333; padding-bottom: 0.5rem; }
+  h2 { font-size: 1.2rem; margin-top: 2rem; color: #333; border-bottom: 1px solid #ddd; padding-bottom: 0.3rem; }
+  h3 { font-size: 1rem; margin-top: 1.2rem; }
+  code { font-family: 'SF Mono', 'Fira Code', 'Consolas', monospace; font-size: 0.88em; background: #eee; padding: 0.15em 0.35em; border-radius: 3px; }
+  pre { background: #f0f0f0; padding: 1rem; border-radius: 6px; overflow-x: auto; font-family: 'SF Mono', 'Fira Code', 'Consolas', monospace; font-size: 0.85em; line-height: 1.5; border-left: 3px solid #888; }
+  .meta { background: #e8f0fe; padding: 1rem 1.2rem; border-radius: 6px; margin-bottom: 1.5rem; }
+  .meta p { margin: 0.2rem 0; }
+  .meta a { color: #1a73e8; }
+  .verdict { background: #e6f4ea; border-left: 4px solid #34a853; padding: 1rem 1.2rem; border-radius: 4px; margin: 1rem 0; }
+  .severity-blocking { color: #c62828; font-weight: 700; }
+  .severity-should-fix { color: #e65100; font-weight: 700; }
+  .severity-nit { color: #558b2f; font-weight: 600; }
+  .severity-question { color: #1565c0; font-weight: 600; }
+  .finding { margin-bottom: 1.5rem; padding: 0.8rem 1rem; background: #fff; border: 1px solid #e0e0e0; border-radius: 6px; }
+  .finding h3 { margin-top: 0; }
+  ul { padding-left: 1.4rem; }
+  li { margin-bottom: 0.3rem; }
+</style>
+</head>
+<body>
+
+<h1>Review: openshift-eng/ship-status-dash#104</h1>
+
+<div class="meta">
+  <p><strong>PR:</strong> <a href="https://github.com/openshift-eng/ship-status-dash/pull/104">openshift-eng/ship-status-dash#104</a></p>
+  <p><strong>Title:</strong> TRT-2435: Add threaded triage notes and outage links</p>
+  <p><strong>Head SHA:</strong> <code>e241ba364c94b0b5a540e696ef40a6851c06b212</code></p>
+  <p><strong>Base:</strong> main</p>
+  <p><strong>Reviewed at:</strong> 2026-06-02T19:39:23Z</p>
+  <p><strong>Author:</strong> arnavmeduri</p>
+</div>
+
+<h2>Verdict</h2>
+<div class="verdict">
+  <p><strong>Approve with suggestions.</strong></p>
+  <p>The core design is sound: replacing a scalar <code>triage_notes</code> string with dedicated tables for threaded notes and curated links is the right architecture. Authorization checks follow established patterns, Slack integration for notes is well done, and the frontend UI is clean. The migration cleanup logic has long-term risk and the fire-and-forget initial note silently swallows failures. Neither is a hard blocker, but both deserve discussion before merge.</p>
+</div>
+
+<h2>What this PR does</h2>
+<ul>
+  <li>Replaces the scalar <code>triage_notes *string</code> column on <code>Outage</code> with a new <code>triage_notes</code> table (author-tracked, timestamped notes per outage) and a new <code>outage_links</code> table (curated URLs with descriptions).</li>
+  <li>Adds three protected API endpoints: POST triage note, POST link, DELETE link &mdash; all with component-scoped authorization and outage ownership verification.</li>
+  <li>Posts triage notes as Slack thread replies on outage channels.</li>
+  <li>Frontend: threaded note display with Ctrl/Cmd+Enter compose, and inline link management (add/delete) for admins on the outage detail page.</li>
+  <li>Migration drops the old scalar column and includes cleanup logic for incomplete/stale table schemas from prior iterations.</li>
+</ul>
+
+<h2>Findings</h2>
+
+<h3><span class="severity-should-fix">[should-fix]</span> Migration drop-and-recreate logic is a time bomb</h3>
+<div class="finding">
+  <p><code>cmd/migrate/main.go:328-347</code></p>
+  <p>The migration checks whether <code>triage_notes</code> and <code>outage_links</code> tables have the expected columns and drops them for recreation if they don't match. The <code>outage_links</code> check queries <code>information_schema</code> with a hardcoded column allowlist. After this ships and data accumulates, a future schema change (or a GORM-internal column) could trigger an unexpected <code>DROP TABLE</code>, destroying production data. The comment says "they hold no production-critical data" but that's only true during initial rollout.</p>
+  <p>Suggestion: guard this behind a one-time migration flag (e.g. a row in a migrations tracking table) or remove the cleanup logic after the initial deployment.</p>
+  <pre>if db.Migrator().HasTable("outage_links") {
+    var staleColCount int64
+    if err = db.Raw("SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = CURRENT_SCHEMA() AND table_name = 'outage_links' AND column_name NOT IN ('id','created_at','updated_at','deleted_at','outage_id','url','description','added_by')").Scan(&staleColCount).Error; err != nil {
+        ...
+    }
+    if !db.Migrator().HasColumn(&types.OutageLink{}, "url") || staleColCount > 0 {
+        log.Info("outage_links table has incorrect schema; dropping for recreation")
+        if err = db.Exec("DROP TABLE outage_links").Error; err != nil {</pre>
+</div>
+
+<h3><span class="severity-should-fix">[should-fix]</span> Fire-and-forget initial triage note silently loses user input</h3>
+<div class="finding">
+  <p><code>frontend/src/components/outage/actions/UpsertOutageModal.tsx:229-236</code></p>
+  <p>When creating an outage with an initial triage note, the note is posted as fire-and-forget with <code>.catch(() =&gt; {})</code>. If it fails, the user typed a note that was silently discarded. The outage is created but the note they intended to attach is lost with no indication.</p>
+  <p>Suggestion: at minimum show a toast/snackbar on failure so the user knows to re-post the note manually.</p>
+  <pre>// Fire-and-forget: post initial triage note; don't block modal close on this
+fetch(addTriageNoteEndpoint(componentName, subComponentName, createdOutage.ID), {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({ body: triageNote }),
+  credentials: 'include',
+}).catch(() => {
+  // Swallow: the outage was created successfully; a failed note is non-critical
+})</pre>
+</div>
+
+<h3><span class="severity-should-fix">[should-fix]</span> No audit logging for triage notes and links</h3>
+<div class="finding">
+  <p><code>pkg/outage/outage_manager.go:194-222</code>, <code>pkg/repositories/outage_repository.go:252-275</code></p>
+  <p>Project rules state: "Outage modifications must go through the audit logging system (<code>outage_audit_logs</code> table)." Adding and deleting triage notes and links bypass the audit log entirely. These are new sub-resources so this may be an intentional scope decision, but it should be an explicit one.</p>
+</div>
+
+<h3><span class="severity-nit">[nit]</span> Triage notes and links not preloaded on list endpoints</h3>
+<div class="finding">
+  <p><code>pkg/repositories/outage_repository.go:104-140, 230</code></p>
+  <p><code>TriageNotes</code> and <code>Links</code> are preloaded only in <code>GetOutageByID</code> (line 94) but not in <code>GetOutagesForSubComponent</code>, <code>GetOutagesForComponent</code>, <code>GetOutagesDuring</code>, or the active-outage queries. The <code>omitempty</code> JSON tag means list responses will silently omit these fields (nil &rarr; absent). This is likely intentional (avoid N+1 on list views), but worth a brief doc comment on the Outage struct or the repository methods noting this is by design.</p>
+</div>
+
+<h3><span class="severity-nit">[nit]</span> Mock implementations don't support error injection</h3>
+<div class="finding">
+  <p><code>pkg/outage/mock_outage_manager.go:164-176</code>, <code>pkg/repositories/mock.go:198-210</code></p>
+  <p>Both mocks add stub methods that always return <code>nil</code>. The existing mock pattern (e.g. <code>DeleteOutageError</code>) uses configurable error fields. These new methods should follow the same pattern for testability.</p>
+  <pre>func (m *MockOutageManager) AddTriageNote(note *types.TriageNote) error {
+	return nil
+}</pre>
+</div>
+
+<h3><span class="severity-nit">[nit]</span> Handler boilerplate duplication</h3>
+<div class="finding">
+  <p><code>cmd/dashboard/handlers.go:488-734</code></p>
+  <p>All three new handlers repeat the same ~30-line preamble: parse mux vars, get user from context, parse outage ID, look up component/subcomponent, check authorization, scope outage lookup. This is copy-paste of the pattern in existing handlers. Not a blocker, but worth noting as tech debt &mdash; a middleware or helper that resolves <code>(component, subComponent, outage)</code> from the route would eliminate this across all handlers.</p>
+</div>
+
+<h3><span class="severity-nit">[nit]</span> Link error state not cleared on successful delete</h3>
+<div class="finding">
+  <p><code>frontend/src/components/outage/OutageDetailsPage.tsx:365-389</code></p>
+  <p><code>linkError</code> is set on failed add or delete, but only cleared at the start of <code>handleAddLink</code>. A failed delete leaves the error visible until the next add attempt. Consider clearing <code>linkError</code> on any successful operation.</p>
+</div>
+
+<h3><span class="severity-nit">[nit]</span> No delete confirmation for links</h3>
+<div class="finding">
+  <p><code>frontend/src/components/outage/OutageDetailsPage.tsx:611-619</code></p>
+  <p><code>handleDeleteLink</code> fires immediately on click. Consider a lightweight confirmation (even <code>window.confirm</code>) to prevent accidental deletions.</p>
+</div>
+
+<h2>Things I checked and was fine with</h2>
+<ul>
+  <li>Authorization checks in all three new handlers are consistent with existing patterns (component-scoped, <code>IsUserAuthorizedForComponent</code>).</li>
+  <li>Outage lookups are scoped by component/subcomponent slugs, preventing cross-component access via guessed IDs.</li>
+  <li>URL validation enforces http/https scheme on the backend; frontend has a fallback regex check.</li>
+  <li>Removal of old <code>TriageNotes *string</code> from the Outage model, request types, Slack formatting, and e2e tests is clean and complete.</li>
+  <li>Slack thread replies for triage notes log but don't fail the API call if Slack is unavailable.</li>
+  <li>Frontend Ctrl/Cmd+Enter keyboard shortcut for posting notes.</li>
+  <li>GORM model definitions use proper indexes on <code>outage_id</code> foreign keys.</li>
+  <li>E2e tests correctly updated to remove triage_notes from update payloads and assertions.</li>
+  <li>Cleanup of now-unused <code>getStringValue</code> helper in <code>slack_report.go</code>.</li>
+</ul>
+
+<h2>Open questions for the author</h2>
+<ul>
+  <li>Is the lack of audit logging for notes and links intentional? If so, worth a brief comment in the code or PR description saying these are considered non-auditable sub-resources.</li>
+  <li>What's the plan for the migration cleanup logic after initial rollout? Can it be removed in a follow-up PR once all environments have migrated?</li>
+  <li>Should the initial triage note failure surface to the user in some way, or is silent loss acceptable?</li>
+</ul>
+
+</body>
+</html>
