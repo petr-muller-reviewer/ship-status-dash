@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Review: TRT-2666: chai-bot outage creation (PR #118)</title>
+<style>
+  * { box-sizing: border-box; }
+  body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; font-size: 15px; line-height: 1.6; color: #24292e; margin: 0; padding: 2rem; background: #f6f8fa; }
+  .container { max-width: 900px; margin: 0 auto; }
+  h1 { font-size: 1.4rem; margin-bottom: 0.25rem; }
+  h2 { font-size: 1.1rem; border-bottom: 1px solid #e1e4e8; padding-bottom: 0.3rem; margin-top: 2rem; }
+  h3 { font-size: 0.95rem; margin-bottom: 0.25rem; margin-top: 1.2rem; }
+  a { color: #0366d6; text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  code, pre { font-family: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace; font-size: 0.85em; background: #f3f4f6; border-radius: 3px; }
+  code { padding: 0.1em 0.35em; }
+  pre { padding: 0.75rem 1rem; overflow-x: auto; border: 1px solid #e1e4e8; border-radius: 4px; }
+  .header-block { background: #fff; border: 1px solid #e1e4e8; border-radius: 6px; padding: 1.2rem 1.5rem; margin-bottom: 1.5rem; }
+  .header-block .meta { font-size: 0.82rem; color: #586069; margin-top: 0.5rem; display: grid; grid-template-columns: auto 1fr; gap: 0.1rem 0.75rem; }
+  .header-block .meta span { font-weight: 600; color: #24292e; }
+  .verdict-block { border-radius: 6px; padding: 1rem 1.25rem; margin-bottom: 1.5rem; }
+  .verdict-needs-discussion { background: #fff8c5; border: 1px solid #f0c040; }
+  .verdict-label { font-weight: 700; font-size: 1rem; }
+  .card { background: #fff; border: 1px solid #e1e4e8; border-radius: 6px; padding: 1rem 1.25rem; margin-bottom: 0.85rem; }
+  .badge { display: inline-block; padding: 0.15em 0.6em; border-radius: 12px; font-size: 0.72rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; margin-right: 0.5rem; }
+  .badge-blocking { background: #ffdce0; color: #86181d; }
+  .badge-should-fix { background: #fff1c2; color: #735c0f; }
+  .badge-nit { background: #e8f0fe; color: #1a56db; }
+  .badge-question { background: #e6f4ea; color: #137333; }
+  .finding-location { font-size: 0.82rem; color: #586069; margin: 0.2rem 0 0.5rem; }
+  .finding-body { font-size: 0.9rem; }
+  .excerpt { background: #f6f8fa; border-left: 3px solid #cfd8e3; padding: 0.5rem 0.75rem; margin-top: 0.6rem; font-size: 0.82rem; color: #444d56; }
+  ul { padding-left: 1.4rem; }
+  ul li { margin-bottom: 0.3rem; }
+  .section-note { font-size: 0.85rem; color: #586069; font-style: italic; margin-bottom: 1rem; }
+</style>
+</head>
+<body>
+<div class="container">
+
+  <div class="header-block">
+    <h1><a href="https://github.com/openshift-eng/ship-status-dash/pull/118">PR #118: TRT-2666: chai-bot outage creation</a></h1>
+    <div class="meta">
+      <span>Repo:</span><span>openshift-eng/ship-status-dash</span>
+      <span>Base:</span><span>main</span>
+      <span>Head SHA:</span><span><code>ed90d96e229fd3444591086ffbd68e7492e931bd</code></span>
+      <span>Author:</span><span>arnavmeduri</span>
+      <span>Reviewed at:</span><span>2026-06-23T23:18:38Z</span>
+      <span>Changed files:</span><span>1 (docs only, +523 lines)</span>
+    </div>
+  </div>
+
+  <div class="verdict-block verdict-needs-discussion">
+    <div class="verdict-label">Verdict: Needs Discussion</div>
+    <p style="margin:0.5rem 0 0;">The design doc is thorough and covers the option space well, but two blocking-level design gaps need resolution before implementation begins: the chosen authorization approach is functionally equivalent to a pattern the document explicitly discards for principled reasons, and the key safety constraint (bot-initiated outages must be <code>Suspected</code>) has no specified server-side enforcement path. Several operational gaps (bot resolution lifecycle, race-condition dedup, unauthenticated MCP write surface) also need addressing.</p>
+  </div>
+
+  <h2>What This PR Does</h2>
+  <ul>
+    <li>Describes the current dual-ingress auth model (public + oauth-proxy-protected ingresses, HMAC middleware, separate human/SA authorization paths).</li>
+    <li>Identifies three design problems: how chai-bot's SA authenticates, how it verifies the requesting user is a maintainer, and how an SA identity can use the existing outage CRUD endpoints.</li>
+    <li>Evaluates multiple options for each problem, striking through rejected choices and documenting the chosen approach (updated 6/23).</li>
+    <li>Specifies a phased implementation plan: K8s SA + config changes, new maintainer-list endpoint + MCP write tools, Slack notification integration, and chai-bot-side changes.</li>
+    <li>Provides a test plan covering unit, E2E, and regression scenarios.</li>
+  </ul>
+
+  <h2>Findings</h2>
+
+  <!-- BLOCKING -->
+  <div class="card">
+    <div><span class="badge badge-blocking">Blocking</span><strong>Chosen solution is functionally equivalent to the explicitly discarded Option D</strong></div>
+    <div class="finding-location"><code>docs/plans/trt-2666-chaibot-creates-outages.md</code> — Problem 2 resolution (~line 265) and Problem 3 resolution (~line 318)</div>
+    <div class="finding-body">
+      <p>The document rejects Option D ("Trust chai-bot entirely", Problem 2) with the rationale: <em>"Violates the principle that the system of record should enforce its own access control."</em> The chosen solution adds chai-bot's SA as owner on <strong>all</strong> components, extends <code>IsUserAuthorizedForComponent</code> to accept SAs, and relies on chai-bot to perform the maintainer-list check client-side before calling the API. The document itself acknowledges: <em>"the dashboard trusts chai-bot to have performed the maintainer check before creating the outage."</em></p>
+      <p>This is structurally identical to Option D with an added indirection. If chai-bot is compromised, misconfigured, or if the MCP endpoint is called directly (it remains unauthenticated), the dashboard will authorize any write from chai-bot's SA on any component — with no server-side user-authorization gate.</p>
+      <p>The struck-through on-behalf-of pattern (Option A, Problem 2) was discarded before the inner-layer auth problem was resolved. Now that the chosen inner-layer auth is the SA Bearer token via oauth-proxy, is there a reason not to reconsider delegation? That approach keeps user authorization in the system of record.</p>
+      <div class="excerpt">the dashboard trusts chai-bot to have performed the maintainer check before creating the outage.</div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div><span class="badge badge-blocking">Blocking</span><strong>Bot-initiated severity constraint has no server-side enforcement path</strong></div>
+    <div class="finding-location"><code>docs/plans/trt-2666-chaibot-creates-outages.md</code> — Phase 2 safeguards (~line 411) and test table (~line 474)</div>
+    <div class="finding-body">
+      <p>The design states: <em>"Chai-bot must never create confirmed outages autonomously — only unconfirmed/Suspected."</em> The test table expects "Rejected or forced to Suspected" when an SA submits <code>severity=Down</code>. But the implementation plan extends the existing <code>CreateOutageJSON</code> handler, which accepts any caller-supplied severity — it has no concept of caller identity being bot vs. human.</p>
+      <p>The design notes this exact tradeoff when discussing Option A for Problem 3: <em>"removes the ability to enforce different constraints on bot actions."</em> Then it chooses Option A anyway, without specifying where in the server the severity override happens — not in the handler, not in new middleware, not in a dedicated endpoint. If enforcement lives only in the MCP tool, it's client-side and bypassable.</p>
+      <div class="excerpt">force severity to `Suspected` and `ConfirmedAt` to null<br>...set `discovered_from: "chai-bot"` to distinguish from community reports</div>
+    </div>
+  </div>
+
+  <!-- SHOULD FIX -->
+  <div class="card">
+    <div><span class="badge badge-should-fix">Should Fix</span><strong>MCP endpoint remains unauthenticated for write tools, with no documented network restriction</strong></div>
+    <div class="finding-location"><code>docs/plans/trt-2666-chaibot-creates-outages.md</code> — outer-layer auth discussion (~line 139)</div>
+    <div class="finding-body">
+      <p>All three outer-auth options were struck through. The design relies solely on the SA Bearer token for the inner MCP-to-dashboard leg. But <code>mcp.ship-status.ci.openshift.org</code> is still a publicly reachable endpoint: any caller who discovers it can invoke <code>create_outage</code>, <code>resolve_outage</code>, or <code>add_triage_note</code>, and the SA token will be used. The design mentions "acceptable only if the MCP endpoint is network-restricted" (Option C rationale) but never documents what network controls exist or are planned.</p>
+      <div class="excerpt">The current MCP endpoint is unauthenticated. For write operations, the MCP server authenticates to the dashboard API via oauth-proxy using a service account Bearer token</div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div><span class="badge badge-should-fix">Should Fix</span><strong>Bot-initiated outage resolution lifecycle is unspecified</strong></div>
+    <div class="finding-location"><code>docs/plans/trt-2666-chaibot-creates-outages.md</code> — bot-initiated flow (~line 339)</div>
+    <div class="finding-body">
+      <p>The design fully describes the detection-to-creation path for bot-initiated outages, and lists <code>resolve_outage</code> as an MCP tool. But the recovery signal is never described: no re-probe threshold, polling interval, TTL/expiry, or watchdog mechanism. A transient probe failure creates a <code>Suspected</code> outage that remains open indefinitely because chai-bot has no described path to detect recovery. Stale bot-created outages accumulate and degrade trust in the dashboard.</p>
+    </div>
+  </div>
+
+  <div class="card">
+    <div><span class="badge badge-should-fix">Should Fix</span><strong>Duplicate detection is check-then-act with no database-level uniqueness guard</strong></div>
+    <div class="finding-location"><code>docs/plans/trt-2666-chaibot-creates-outages.md</code> — Phase 2 safeguards (~line 417)</div>
+    <div class="finding-body">
+      <p>The design says to check for existing active outages before creating — a classic TOCTOU pattern. Two concurrent bot-triggered <code>create_outage</code> calls can both read "no active outage" before either commits. The test table (line 477) implies server-side enforcement ("Returns existing outage, no duplicate created") but no corresponding server-side implementation point is described in the plan. No database-level unique constraint is mentioned.</p>
+      <div class="excerpt">Check for existing active outages on the same sub-component before creating. If one exists, return the existing outage instead of creating a duplicate.</div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div><span class="badge badge-should-fix">Should Fix</span><strong>MCP auth plumbing described as existing; README marks it as future work</strong></div>
+    <div class="finding-location"><code>docs/plans/trt-2666-chaibot-creates-outages.md:396-399</code> vs. <code>cmd/dashboard/README.md</code></div>
+    <div class="finding-body">
+      <p>The design says: <em>"The MCP server already has plumbing for authenticated writes: <code>SHIP_STATUS_AUTH_TOKEN_FILE</code> for the SA Bearer token and <code>SHIP_STATUS_PROTECTED_API_URL</code> pointing at the oauth-proxy."</em> The README describes these as <em>"(future)"</em> work. Implementers who take the design doc at face value may skip the necessary step of wiring up the env vars in the MCP server, resulting in unauthenticated write calls going through.
+      </p>
+      <div class="excerpt">The MCP server already has plumbing for authenticated writes: `SHIP_STATUS_AUTH_TOKEN_FILE` for the SA Bearer token</div>
+    </div>
+  </div>
+
+  <!-- NIT -->
+  <div class="card">
+    <div><span class="badge badge-nit">Nit</span><strong>Pod described as three containers; README says base pod has two (MCP is optional)</strong></div>
+    <div class="finding-location"><code>docs/plans/trt-2666-chaibot-creates-outages.md:26</code></div>
+    <div class="finding-body">
+      <p>The design says <em>"The pod runs three containers: the dashboard (port 8080) and two sidecar containers -- an oauth-proxy (port 8443) and the MCP server."</em> <code>cmd/dashboard/README.md</code> describes only two containers in the base pod; the MCP sidecar is optional. Treating MCP loopback as always-present could affect deployment assumptions in Phase 1.</p>
+      <div class="excerpt">The pod runs three containers: the dashboard (port 8080) and two sidecar containers -- an oauth-proxy (port 8443) and the MCP server.</div>
+    </div>
+  </div>
+
+  <!-- QUESTION -->
+  <div class="card">
+    <div><span class="badge badge-question">Question</span><strong>Maintainer-list endpoint behavior for <code>service_account</code> and <code>user</code> owner entries unspecified</strong></div>
+    <div class="finding-location"><code>docs/plans/trt-2666-chaibot-creates-outages.md:388-392</code></div>
+    <div class="finding-body">
+      <p>The design specifies: expand <code>rover_group</code> owners via <code>GetGroupMembers</code> and return the list of individual users. But the <code>Owner</code> struct has three fields: <code>rover_group</code>, <code>user</code>, and <code>service_account</code>. If chai-bot's SA (present on every component) is not explicitly filtered, it appears in every component's maintainer list as an SA name string. Chai-bot's OrgData Kerberos-uid lookup would never match that string, silently making the client-side authorization check unreliable. The design needs to say explicitly which owner types are included/excluded.</p>
+    </div>
+  </div>
+
+  <h2>Things I Checked and Was Fine With</h2>
+  <ul>
+    <li><code>IsUserAuthorizedForComponent</code> in <code>handlers.go</code> — confirmed it does not check <code>ServiceAccount</code>; design description is accurate.</li>
+    <li><code>ValidateRequest</code> SA check in <code>component_monitoring_report.go</code> — design description is accurate in substance (it's a method on <code>ComponentMonitorReportProcessor</code>, not a standalone function, but the file attribution is correct).</li>
+    <li><code>GroupMembershipCache.GetGroupMembers</code> — confirmed exists at <code>pkg/auth/groups.go:89</code>; design claim is correct.</li>
+    <li>Group cache reload triggered by config file changes then re-queries OpenShift API — design description is accurate.</li>
+    <li>Options analysis for all three problems is internally consistent and covers the realistic design space.</li>
+    <li>Test plan tables cover the expected happy path and key error cases.</li>
+    <li>The phased implementation plan is logically sequenced (infra → endpoint → Slack → chai-bot-side).</li>
+  </ul>
+
+  <h2>Open Questions for the Author</h2>
+  <ul>
+    <li>The on-behalf-of delegation pattern (Option A, Problem 2) was struck through before the inner-layer auth was resolved. Now that the SA Bearer token via oauth-proxy is the chosen inner-layer auth, what prevents revisiting it? It would keep user authorization in the system of record and avoid the functional-Option-D problem.</li>
+    <li>Where exactly does the server enforce <code>Suspected</code>-only for bot-initiated outages — in the MCP tool, in the <code>CreateOutageJSON</code> handler, or in a new dedicated endpoint?</li>
+    <li>What network policy (if any) restricts access to the public MCP endpoint? Is this documented or planned?</li>
+    <li>For bot-initiated outages: what signal triggers <code>resolve_outage</code>? Is re-probe-based recovery detection in scope for this design?</li>
+    <li>Should chai-bot's SA be a global/wildcard owner entry rather than enumerated per component, to avoid per-component config toil for every future onboarded component?</li>
+    <li>The maintainer-list endpoint is planned as protected — what's the rationale? If group membership is not sensitive, making it public would simplify chai-bot's pre-creation check (no SA token needed for reads).</li>
+  </ul>
+
+</div>
+</body>
+</html>
