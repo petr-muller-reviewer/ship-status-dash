@@ -1,0 +1,256 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Review: PR #112 — TRT-2413: Add non-admin outage reporting</title>
+<style>
+  body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; font-size: 15px; line-height: 1.6; color: #1a1a1a; background: #fff; margin: 0; padding: 0; }
+  .container { max-width: 860px; margin: 0 auto; padding: 32px 24px; }
+  h1 { font-size: 22px; font-weight: 700; margin: 0 0 4px; }
+  h2 { font-size: 17px; font-weight: 700; margin: 32px 0 12px; border-bottom: 1px solid #e0e0e0; padding-bottom: 4px; }
+  h3 { font-size: 15px; font-weight: 600; margin: 18px 0 6px; }
+  code, pre { font-family: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace; font-size: 13px; }
+  code { background: #f3f4f6; padding: 1px 5px; border-radius: 3px; }
+  pre { background: #f6f8fa; border: 1px solid #e0e0e0; border-radius: 6px; padding: 12px 16px; overflow-x: auto; line-height: 1.45; margin: 8px 0 0; }
+  .meta { background: #f6f8fa; border: 1px solid #e0e0e0; border-radius: 8px; padding: 14px 18px; margin-bottom: 28px; font-size: 13px; }
+  .meta a { color: #0969da; text-decoration: none; }
+  .meta a:hover { text-decoration: underline; }
+  .meta table { border-collapse: collapse; }
+  .meta td { padding: 2px 12px 2px 0; vertical-align: top; }
+  .meta td:first-child { font-weight: 600; white-space: nowrap; }
+  .verdict { border-radius: 8px; padding: 14px 18px; margin-bottom: 28px; }
+  .verdict.approve { background: #d1fae5; border: 1px solid #6ee7b7; }
+  .verdict-label { font-weight: 700; font-size: 16px; margin-bottom: 6px; }
+  .verdict.approve .verdict-label { color: #065f46; }
+  ul { margin: 8px 0; padding-left: 22px; }
+  li { margin: 4px 0; }
+  .finding { border: 1px solid #e0e0e0; border-radius: 8px; padding: 14px 16px; margin: 12px 0; }
+  .finding.should-fix { border-left: 4px solid #d97706; }
+  .finding.nit { border-left: 4px solid #6b7280; }
+  .finding.question { border-left: 4px solid #2563eb; }
+  .finding.resolved { border-left: 4px solid #16a34a; opacity: 0.7; }
+  .finding-title { font-weight: 700; margin: 0 0 4px; }
+  .finding-where { font-size: 12px; color: #555; margin-bottom: 8px; }
+  .finding-where code { background: #f0f0f0; }
+  .severity-badge { display: inline-block; font-size: 11px; font-weight: 700; text-transform: uppercase; padding: 1px 6px; border-radius: 3px; margin-right: 6px; vertical-align: middle; }
+  .badge-should-fix { background: #fef3c7; color: #92400e; }
+  .badge-nit { background: #f3f4f6; color: #374151; }
+  .badge-question { background: #dbeafe; color: #1e40af; }
+  .badge-resolved { background: #dcfce7; color: #166534; }
+  .hl { background: #fef9c3; }
+  .checked-list li::before { content: "&#10003; "; color: #16a34a; font-weight: 700; }
+  .checked-list { list-style: none; padding-left: 0; }
+  .checked-list li { padding-left: 20px; text-indent: -20px; }
+  hr { border: none; border-top: 1px solid #e0e0e0; margin: 32px 0; }
+  .refresh-log { background: #fffbeb; border: 1px solid #fde68a; border-radius: 6px; padding: 10px 14px; margin-bottom: 20px; font-size: 13px; }
+  .ci-warning { background: #fff1f2; border: 1px solid #fecdd3; border-radius: 6px; padding: 10px 14px; margin-bottom: 20px; font-size: 13px; color: #881337; }
+</style>
+</head>
+<body>
+<div class="container">
+
+<div class="meta">
+  <table>
+    <tr><td>PR</td><td><a href="https://github.com/openshift-eng/ship-status-dash/pull/112">openshift-eng/ship-status-dash#112</a></td></tr>
+    <tr><td>Title</td><td>TRT-2413: Add non-admin outage reporting</td></tr>
+    <tr><td>Author</td><td>arnavmeduri</td></tr>
+    <tr><td>Head SHA</td><td><code>b7bf48bb99c9b28fbbd38af86de70f74d509e739</code></td></tr>
+    <tr><td>Base</td><td><code>main</code></td></tr>
+    <tr><td>Reviewed at</td><td>2026-06-24T00:32:27Z</td></tr>
+  </table>
+</div>
+
+<div class="ci-warning">
+  <strong>CI failure:</strong> <code>ci/prow/e2e</code> failed on commit <code>d2bb7fe</code> (openshift-ci bot, 2026-06-23T21:35). Cause unknown — may be transient or a real regression. CI status for <code>b7bf48bb</code> is not yet known (no bot comment as of refresh).
+</div>
+
+<div class="refresh-log">
+  <strong>Refresh log</strong><br>
+  <code>24a52576</code> &rarr; <code>d2bb7fe</code>: Address PR review feedback (+230/-263 across 16 files). Auto-resolve moved into <code>CreateOutage</code> tx; filtering reverted to repository layer with separate <code>GetActiveSuspectedOutage*</code> queries; pre-flight checks moved to handler; mock overridability added; endpoint renamed to <code>/report-suspected</code>; <code>ConfirmedAt</code> no longer set on community upgrade.<br>
+  <code>d2bb7fe</code> &rarr; <code>b7bf48bb</code>: Address additional PR review feedback (+7/-17 across 4 files). Extracted inline request body struct to <code>types.ReportSuspectedOutageRequest</code>; removed leftover comment; removed already-applied migration block from <code>cmd/migrate/main.go</code>; added <code>API_ENDPOINTS.md</code> entry. No active findings resolved; CodeRabbit confirmed race-window &rarr; 500 finding is still present.
+</div>
+
+<h1>PR #112 &mdash; TRT-2413: Add non-admin outage reporting</h1>
+
+<div class="verdict approve">
+  <div class="verdict-label">Approve with minor fixes</div>
+  <p style="margin:0">The architecture refactoring in the feedback-response commit is an improvement overall: filtering is back in the repository layer where it belongs, auto-resolve is inside the transaction, and the mock is now overridable. Two new correctness issues introduced by the refactor need attention before merge: the transaction swallows auto-resolve errors (silent state inconsistency), and duplicate-report constraint violations in the race window return 500 instead of 409. The CI failure on this commit also needs investigation.</p>
+</div>
+
+<h2>What this PR does</h2>
+<ul>
+  <li>Adds a <code>POST /api/components/{c}/{sc}/outages/report-suspected</code> endpoint (protected, no admin required) that creates or increments a <em>suspected</em> outage per sub-component.</li>
+  <li>Enforces one report per user per outage via a composite unique index on <code>outage_reports(outage_id, user)</code>; pre-flight checks in the handler gate on active outages and per-user duplicates.</li>
+  <li>Upgrades suspected &rarr; Degraded (fires Slack) when report count reaches a per-subcomponent configurable threshold (default 3, normalized at config load).</li>
+  <li>Auto-resolves suspected outages with no new reports in 24 h (background <code>SuspectedOutageExpiryChecker</code>, 30-min check interval) and, inside the <code>CreateOutage</code> transaction, whenever an admin creates a new outage on the same sub-component.</li>
+  <li>Hides suspected outages from outage-list APIs via <code>excludeUnconfirmedSuspected</code> scope; reflects them in status endpoints via dedicated <code>GetActiveSuspectedOutage*</code> queries and a <code>SuspectedReportsBanner</code> frontend component.</li>
+</ul>
+<p style="font-size:14px;color:#555;"><strong>Since previous review (24a5257 &rarr; d2bb7fe):</strong></p>
+<ul style="font-size:14px;color:#555;">
+  <li>Auto-resolve moved from handler into <code>CreateOutage</code> DB transaction; handler-level <code>resolveActiveSuspectedOutage</code> removed.</li>
+  <li>Filtering reverted to repository layer; <code>GetActiveSuspectedOutages</code> / <code>GetActiveSuspectedOutagesForComponent</code> queries added for status endpoints. <code>splitSuspectedOutages()</code> handler function removed.</li>
+  <li><code>ConfirmedAt</code> no longer set when community reports upgrade suspected &rarr; Degraded; endpoint renamed <code>/report-suspected</code>; mock overridability added.</li>
+</ul>
+<p style="font-size:14px;color:#555;"><strong>Since previous review (d2bb7fe &rarr; b7bf48bb):</strong></p>
+<ul style="font-size:14px;color:#555;">
+  <li>Inline request body struct extracted to <code>types.ReportSuspectedOutageRequest</code> in <code>pkg/types/api.go</code> (cleaner, testable, documented).</li>
+  <li>Leftover dangling comment removed from <code>handlers.go:CreateOutageJSON</code>; already-applied <code>added_by</code> migration block removed from <code>cmd/migrate/main.go</code>.</li>
+  <li>No active findings addressed; CodeRabbit re-flagged the race-window &rarr; 500 issue as a duplicate (still open). Two new findings added: full outage response shape and loop variable shadowing.</li>
+</ul>
+
+<h2>Findings</h2>
+
+<h3 style="margin-top:24px">Should fix</h3>
+
+<div class="finding should-fix">
+  <div class="finding-title"><span class="severity-badge badge-should-fix">should fix</span> Auto-resolve inside CreateOutage transaction swallows errors</div>
+  <div class="finding-where"><code>pkg/outage/outage_manager.go:719&ndash;735</code></div>
+  <p>On <code>GetActiveSuspectedOutages</code> failure the function returns <code>nil</code> &mdash; the new confirmed outage commits while suspected outages remain active, a silent state inconsistency. On <code>SaveOutage</code> failure it logs a warning and continues rather than rolling back. The entire purpose of moving auto-resolve inside the transaction was atomicity; swallowing these errors defeats that. (CodeRabbit flagged this independently.)</p>
+  <pre>suspected, err := outageRepo.GetActiveSuspectedOutages(outage.ComponentName, outage.SubComponentName)
+if err != nil {
+    m.logger.WithField("error", err).Warn("...")
+    return nil  <span class="hl">// commits new outage, suspected ones stay active</span>
+}
+...
+if err := outageRepo.SaveOutage(&amp;suspected[i], user); err != nil {
+    m.logger.WithFields(...).Warn("...")
+    <span class="hl">// continues — does not roll back</span>
+}</pre>
+</div>
+
+<div class="finding should-fix">
+  <div class="finding-title"><span class="severity-badge badge-should-fix">should fix</span> Duplicate-report unique violation in race window returns HTTP 500</div>
+  <div class="finding-where"><code>cmd/dashboard/handlers.go:1515&ndash;1556</code>, <code>pkg/outage/outage_manager.go:321&ndash;325</code></div>
+  <p>The pre-flight duplicate check (iterate <code>suspected[0].Reports</code>) is not transactional. Two concurrent requests from the same user both pass the pre-flight, both call <code>ReportSuspectedOutage</code>, and the second hits the unique index on <code>(outage_id, user)</code>. That violation is wrapped as "failed to create outage report" and the handler maps all <code>ReportSuspectedOutage</code> errors to HTTP 500. The previous code used <code>isUniqueViolation</code> + <code>ErrAlreadyReported</code> to catch this; both were removed. (CodeRabbit flagged this independently.)</p>
+  <pre><span class="hl">// handler pre-flight — not inside the transaction:</span>
+for _, r := range suspected[0].Reports {
+    if r.User == activeUser {
+        respondWithError(w, http.StatusConflict, "You have already reported this outage")
+        return
+    }
+}
+...
+<span class="hl">// inside transaction — unique violation → HTTP 500:</span>
+if err := tx.Create(&amp;report).Error; err != nil {
+    return fmt.Errorf("failed to create outage report: %w", err)
+}</pre>
+</div>
+
+<div class="finding should-fix">
+  <div class="finding-title"><span class="severity-badge badge-should-fix">should fix</span> Direct sentinel comparison instead of errors.Is()</div>
+  <div class="finding-where"><code>pkg/outage/outage_manager.go:290, 294</code></div>
+  <p>Despite adding <code>TranslateError: true</code> (now with an explanatory comment) specifically so GORM sentinel errors are reliable, <code>reportSuspectedOutageTx</code> still uses direct <code>err != gorm.ErrRecordNotFound</code> / <code>err == gorm.ErrRecordNotFound</code> comparisons rather than <code>errors.Is()</code>.</p>
+  <pre>if err != nil &amp;&amp; <span class="hl">err != gorm.ErrRecordNotFound</span> {
+    return fmt.Errorf("failed to query active suspected outages: %w", err)
+}
+if <span class="hl">err == gorm.ErrRecordNotFound</span> {</pre>
+</div>
+
+<div class="finding should-fix">
+  <div class="finding-title"><span class="severity-badge badge-should-fix">should fix</span> OutageReport FK has no ON DELETE CASCADE &mdash; orphaned rows will accumulate</div>
+  <div class="finding-where"><code>pkg/types/models.go:286&ndash;290</code></div>
+  <p>GORM AutoMigrate creates <code>ON DELETE RESTRICT</code> by default. Outage uses soft-delete so FK violations won't fire, but <code>OutageReport</code> rows referencing soft-deleted outages are never cleaned up.</p>
+  <pre>type OutageReport struct {
+    gorm.Model
+    OutageID uint   `gorm:"column:outage_id;not null;<span class="hl">uniqueIndex:idx_outage_report_user</span>"`
+    User     string `gorm:"column:user;not null;uniqueIndex:idx_outage_report_user"`
+    <span class="hl">// missing: constraint:OnDelete:CASCADE</span>
+}</pre>
+</div>
+
+<div class="finding should-fix">
+  <div class="finding-title"><span class="severity-badge badge-should-fix">should fix</span> Full *types.Outage returned to non-admin callers on report-suspected response</div>
+  <div class="finding-where"><code>cmd/dashboard/handlers.go:1550&ndash;1554</code></div>
+  <p>The response serializes the full <code>*types.Outage</code> object, which includes <code>CreatedBy</code> (potentially another user's username if reporting into an existing suspected outage) and other internal fields. Relationships (<code>Reports</code>, <code>AuditLogs</code>, <code>SlackThreads</code>) are not preloaded in <code>reportSuspectedOutageTx</code> today so they're empty in practice, but the type contract invites future regressions. A narrow projection with only <code>ID</code>, <code>ComponentName</code>, <code>SubComponentName</code>, <code>Severity</code>, <code>StartTime</code> is the safe choice. (CodeRabbit flagged this.)</p>
+</div>
+
+<h3 style="margin-top:24px">Nits</h3>
+
+<div class="finding nit">
+  <div class="finding-title"><span class="severity-badge badge-nit">nit</span> Loop variable r shadows *http.Request parameter</div>
+  <div class="finding-where"><code>cmd/dashboard/handlers.go:1533</code></div>
+  <p><code>for _, r := range suspected[0].Reports</code> rebinds <code>r</code>, which is the handler's <code>*http.Request</code> parameter. Harmless today since <code>r</code> is unused inside the loop, but a footgun for future edits. Rename to <code>report</code>. (CodeRabbit flagged this.)</p>
+  <pre>for _, <span class="hl">r</span> := range suspected[0].Reports {  <span class="hl">// r shadows *http.Request</span>
+    if r.User == activeUser {</pre>
+</div>
+
+<div class="finding nit">
+  <div class="finding-title"><span class="severity-badge badge-nit">nit</span> SuspectedOutageInfo duplicates Outage fields</div>
+  <div class="finding-where"><code>pkg/types/status.go:32&ndash;38</code></div>
+  <p><code>SuspectedOutageInfo</code> is a manual projection of four fields already on <code>Outage</code> plus <code>ReportCount</code> derivable from <code>len(Outage.Reports)</code>. <code>ComponentStatus.SuspectedOutage *Outage</code> would avoid a parallel type; tradeoff is wider API surface vs. one less type to maintain.</p>
+</div>
+
+<div class="finding nit">
+  <div class="finding-title"><span class="severity-badge badge-nit">nit</span> No description length limit</div>
+  <div class="finding-where"><code>cmd/dashboard/handlers.go:1501&ndash;1504</code></div>
+  <p>Description is trimmed but not length-capped. An authenticated user can submit an arbitrarily large string stored in the DB description column.</p>
+</div>
+
+<div class="finding nit">
+  <div class="finding-title"><span class="severity-badge badge-nit">nit</span> fetchData removal of useCallback is correct but fragile</div>
+  <div class="finding-where"><code>frontend/src/components/sub-component/SubComponentDetails.tsx:247&ndash;317</code></div>
+  <p>Plain function with <code>outagesEndpoint</code> in the dep array. Works because URL params are stable, but fragile if any captured value becomes unstable.</p>
+</div>
+
+<h3 style="margin-top:24px">Questions</h3>
+
+<div class="finding question">
+  <div class="finding-title"><span class="severity-badge badge-question">question</span> ConfirmedAt no longer set when suspected upgrades to Degraded &mdash; intentional?</div>
+  <div class="finding-where"><code>pkg/outage/outage_manager.go:334</code></div>
+  <p>Community-upgraded Degraded outages now have <code>ConfirmedAt == null</code>. Previously <code>ConfirmedAt</code> was set on upgrade. Downstream logic checking <code>ConfirmedAt.Valid</code> to distinguish admin-confirmed from community-upgraded outages cannot now make that distinction. If an admin subsequently confirms the outage via the UI, does <code>ConfirmedAt</code> get set at that point?</p>
+  <pre>if count &gt;= int64(threshold) &amp;&amp; activeOutage.Severity == types.SeveritySuspected {
+    activeOutage.Severity = types.SeverityDegraded
+    <span class="hl">// activeOutage.ConfirmedAt = sql.NullTime{Time: time.Now(), Valid: true}  -- removed</span>
+    if err := outageRepo.SaveOutage(&amp;activeOutage, user); err != nil {</pre>
+</div>
+
+<hr>
+
+<h2>Resolved since last review</h2>
+
+<div class="finding resolved">
+  <div class="finding-title"><span class="severity-badge badge-resolved">resolved</span> Auto-resolve fires only when ConfirmedAt.Valid</div>
+  <p>Handler-level <code>resolveActiveSuspectedOutage</code> (guarded by <code>if outage.ConfirmedAt.Valid</code>) removed. Auto-resolve now runs unconditionally inside the <code>CreateOutage</code> DB transaction for every new outage creation. (See new finding above about error swallowing.)</p>
+</div>
+
+<div class="finding resolved">
+  <div class="finding-title"><span class="severity-badge badge-resolved">resolved</span> MockOutageManager.GetActiveSuspectedOutages is not overridable</div>
+  <p><code>GetActiveSuspectedOutagesFn</code> and <code>GetActiveSuspectedOutagesForComponentFn</code> fields added to <code>MockOutageManager</code>. Used in updated handler tests for component status with suspected outages.</p>
+</div>
+
+<div class="finding resolved">
+  <div class="finding-title"><span class="severity-badge badge-resolved">resolved</span> GetActiveOutagesForComponent does not Preload("Reports")</div>
+  <p>Architecture reverted: <code>GetActiveOutagesForComponent</code> restores <code>excludeUnconfirmedSuspected</code> scope. Suspected outages fetched separately via <code>GetActiveSuspectedOutagesForComponent</code> which preloads <code>Reports</code>. The Preload inconsistency no longer exists.</p>
+</div>
+
+<hr>
+
+<h2>Things I checked and was fine with</h2>
+<ul class="checked-list">
+  <li>Transaction structure correct: Slack notification fires after commit, not inside it.</li>
+  <li>Unique partial index for one-active-suspected-per-subcomponent via raw SQL in migrate.</li>
+  <li><code>excludeUnconfirmedSuspected</code> scope applied to all five relevant repository methods.</li>
+  <li><code>GetReportThreshold()</code> method removed; threshold normalized to <code>DefaultReportThreshold</code> at config load time &mdash; simpler and eliminates per-call method overhead.</li>
+  <li>Expiry checker interval 5min &rarr; 30min: sensible operational change; interval is parameterized in unit tests so no test impact.</li>
+  <li><code>SuspectedReportsBanner</code> switched from custom <code>Paper</code> to MUI <code>Alert</code> &mdash; cleaner and consistent with the rest of the UI.</li>
+  <li><code>hasUserReported</code> client-side flag added to hide "Experiencing this?" after submission within the same page load &mdash; good UX without needing a round-trip.</li>
+  <li>Both <code>GetActiveSuspectedOutages</code> and <code>GetActiveSuspectedOutagesForComponent</code> preload <code>Reports</code> &mdash; consistent.</li>
+  <li>E2e test updated for renamed endpoint; existing subtests preserved; <code>ConfirmedAt.Valid</code> assertion removed consistent with behavior change.</li>
+  <li><code>TranslateError: true</code> comment added in <code>main.go</code> explaining requirement.</li>
+  <li>Slack notification condition corrected: was checking <code>result.Outage.ConfirmedAt.Valid</code> (which is now always false after upgrade), now checks <code>result.Outage.Severity == SeverityDegraded</code> &mdash; correct.</li>
+</ul>
+
+<h2>Open questions for the author</h2>
+<ul>
+  <li>Is <code>ConfirmedAt</code> intentionally not set when community reports upgrade suspected &rarr; Degraded? What distinguishes such outages from admin-created unconfirmed outages downstream?</li>
+  <li>Is the <code>ci/prow/e2e</code> failure on <code>d2bb7fe</code> a transient CI issue or a real regression? The failing test name wasn't identified in the bot comment. CI status for <code>b7bf48bb</code> is not yet known.</li>
+  <li>Should the auto-resolve inside <code>CreateOutage</code> propagate errors to roll back, rather than swallowing them?</li>
+  <li>Should a concurrent duplicate-report unique violation map to 409 (restore a version of <code>isUniqueViolation</code> + typed error in the manager), rather than 500?</li>
+  <li>Is the <code>SuspectedOutageInfo</code> projection struct preferred for API surface control, or would reusing <code>*Outage</code> reduce type maintenance?</li>
+  <li>Should the response to <code>POST /report-suspected</code> return a narrow projection rather than the full <code>*types.Outage</code>?</li>
+</ul>
+
+</div>
+</body>
+</html>
