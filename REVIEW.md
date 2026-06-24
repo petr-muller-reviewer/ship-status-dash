@@ -1,9 +1,9 @@
 ---
 pr: openshift-eng/ship-status-dash#112
 title: "TRT-2413: Add non-admin outage reporting"
-head_sha: b7bf48bb99c9b28fbbd38af86de70f74d509e739
+head_sha: d2bf5543ed9edf7301adbb2d0e4018661e904eb1
 base: main
-reviewed_at: 2026-06-24T00:32:27Z
+reviewed_at: 2026-06-24T12:56:18Z
 verdict: approve
 refresh_log:
   - previous_sha: 24a52576e93045a572152722c71208fec2597d6a
@@ -12,11 +12,14 @@ refresh_log:
   - previous_sha: d2bb7fee68725a61b8401103948250199e69fa12
     new_sha: b7bf48bb99c9b28fbbd38af86de70f74d509e739
     summary: "Address additional PR review feedback: extracted inline request body struct to types.ReportSuspectedOutageRequest, removed leftover comment in handlers.go, removed already-applied added_by migration block from cmd/migrate/main.go, added API_ENDPOINTS.md entry. No active findings resolved."
+  - previous_sha: b7bf48bb99c9b28fbbd38af86de70f74d509e739
+    new_sha: d2bf5543ed9edf7301adbb2d0e4018661e904eb1
+    summary: "Removed confirmed_at checks from all suspected outage queries (scope renamed excludeSuspected, simple severity != filter). StatusFromOutages updated: unconfirmed Degraded outages now treated as Degraded not Suspected. E2e test fixed. All CI green."
 ---
 
 ## Summary
 
-Adds a community "down-detector" reporting system. Authenticated non-admin users can submit suspected outage reports. Reports accumulate per-user (unique DB index); when count reaches a configurable threshold, the suspected outage upgrades to Degraded and fires Slack. A background checker auto-resolves suspected outages with no new reports in 24h. Suspected outages are hidden from outage-list APIs via `excludeUnconfirmedSuspected` scope, and reflected in status endpoints via separate `GetActiveSuspectedOutage*` queries and a `SuspectedOutageInfo` field on `ComponentStatus`.
+Adds a community "down-detector" reporting system. Authenticated non-admin users can submit suspected outage reports. Reports accumulate per-user (unique DB index); when count reaches a configurable threshold, the suspected outage upgrades to Degraded and fires Slack. A background checker auto-resolves suspected outages with no new reports in 24h. Suspected outages are hidden from outage-list APIs via `excludeSuspected` scope (simple `severity != 'Suspected'` filter), and reflected in status endpoints via separate `GetActiveSuspectedOutage*` queries and a `SuspectedOutageInfo` field on `ComponentStatus`.
 
 Since previous review (24a5257 → d2bb7fe):
 - Auto-resolve of suspected outages on admin-create moved from handler layer into the `CreateOutage` DB transaction (`pkg/outage/outage_manager.go:719-735`); handler-level `resolveActiveSuspectedOutage` removed.
@@ -32,6 +35,12 @@ Since previous review (d2bb7fe → b7bf48bb):
 - Already-applied `added_by` column drop migration removed from `cmd/migrate/main.go`.
 - `API_ENDPOINTS.md` entry added for the new `report-suspected` endpoint.
 - No active findings addressed; CodeRabbit confirmed race-window → 500 finding is still present (re-flagged as duplicate).
+
+Since previous review (b7bf48bb → d2bf554):
+- `confirmed_at IS NULL` checks removed from all suspected outage queries in `outage_repository.go` and `outage_manager.go`. Scope renamed `excludeUnconfirmedSuspected` → `excludeSuspected` with simpler `severity != 'Suspected'` filter.
+- `StatusFromOutages` updated in `pkg/types/status.go`: unconfirmed Degraded outages (community-reported that hit threshold) now treated as Degraded, not Suspected. Only unconfirmed non-Degraded outages show Suspected status.
+- New unit test added for unconfirmed Degraded → Degraded status; existing test updated to remove `SeveritySuspected` from confirmed outages (since suspected outages are now filtered upstream). Loop micro-optimization: `confirmedOutages[1:]`.
+- All CI green on `d2bf554` (unit, lint, images, e2e all passed).
 
 ## Findings
 
@@ -115,15 +124,6 @@ Since previous review (d2bb7fe → b7bf48bb):
     for _, r := range suspected[0].Reports {  // r shadows *http.Request parameter
         if r.User == activeUser {
 
-### [question] ConfirmedAt no longer set when suspected upgrades to Degraded
-- where: `pkg/outage/outage_manager.go:334`
-- concern: Community-upgraded Degraded outages now have `ConfirmedAt == null`. The previous behavior set `ConfirmedAt` on upgrade. Downstream logic checking `ConfirmedAt.Valid` to distinguish admin-confirmed from community-upgraded outages now cannot make that distinction. Is this intentional? If an admin subsequently confirms the outage via the UI, does `ConfirmedAt` get set at that point?
-- excerpt: |
-    if count >= int64(threshold) && activeOutage.Severity == types.SeveritySuspected {
-        activeOutage.Severity = types.SeverityDegraded
-        // activeOutage.ConfirmedAt = sql.NullTime{Time: time.Now(), Valid: true}  -- removed
-        if err := outageRepo.SaveOutage(&activeOutage, user); err != nil {
-
 ## Resolved
 
 ### [question] Auto-resolve fires only when ConfirmedAt.Valid
@@ -135,10 +135,13 @@ Since previous review (d2bb7fe → b7bf48bb):
 ### [should-fix] GetActiveOutagesForComponent does not Preload("Reports")
 - resolution: Resolved in d2bb7fe. Architecture reverted: `GetActiveOutagesForComponent` restores `excludeUnconfirmedSuspected` scope and no longer needs to preload `Reports`. Suspected outages are fetched separately via `GetActiveSuspectedOutagesForComponent` which does preload `Reports`.
 
+### [question] ConfirmedAt no longer set when suspected upgrades to Degraded
+- resolution: Answered by af1188d + d2bf554. The approach is intentional: `ConfirmedAt` is reserved for admin confirmation. All `confirmed_at IS NULL` checks were removed from suspected outage queries — the scope is now a simple `severity != 'Suspected'` filter. `StatusFromOutages` was updated to treat unconfirmed Degraded outages as Degraded (not Suspected), so community-upgraded outages display correctly. Unconfirmed non-Degraded outages (admin-created on `requires_confirmation` sub-components) still show as Suspected.
+
 ## Checked
 - Transaction structure correct: Slack notification fires after commit, not inside it
 - Unique partial index for one-active-suspected-per-subcomponent via raw SQL in migrate
-- `excludeUnconfirmedSuspected` scope applied to `GetOutagesForSubComponent`, `GetOutagesForComponent`, `GetActiveOutagesForSubComponent`, `GetActiveOutagesForComponent`, and `GetOutagesDuring`
+- `excludeSuspected` scope (formerly `excludeUnconfirmedSuspected`) applied to `GetOutagesForSubComponent`, `GetOutagesForComponent`, `GetActiveOutagesForSubComponent`, `GetActiveOutagesForComponent`, and `GetOutagesDuring`
 - Auth: endpoint is `protected: true`, no admin check needed by design
 - `GetReportThreshold` method removed; threshold normalization moved to config load time in `loadAndValidateConfig` — simpler and ensures it's always in a valid state
 - `SuspectedOutageExpiryChecker` interval changed 5min → 30min — sensible operational tweak
@@ -148,10 +151,12 @@ Since previous review (d2bb7fe → b7bf48bb):
 - `GetActiveSuspectedOutages` and `GetActiveSuspectedOutagesForComponent` both preload `Reports` — consistent
 - E2e test updated for renamed endpoint and removed `ConfirmedAt.Valid` assertion; all existing subtests preserved
 - `TranslateError: true` comment added in main.go explaining why it's required for `errors.Is` checks
+- `confirmed_at IS NULL` removed from all suspected outage queries — consistent simplification; severity alone is the discriminator
+- `StatusFromOutages` correctly distinguishes unconfirmed Degraded (community-upgraded, shows Degraded) from unconfirmed non-Degraded (admin-created on requires_confirmation sub-component, shows Suspected)
+- New unit test `unconfirmed degraded outage shows degraded not suspected` covers the key semantic change
+- All CI green on `d2bf554`: unit, lint, images, e2e
 
 ## Open questions
-- Is `ConfirmedAt` intentionally not set when community reports upgrade suspected → Degraded? What distinguishes such outages from admin-created unconfirmed outages?
-- Is the e2e failure on `d2bb7fe` a transient CI issue or a real test regression? The failing test wasn't identified in the CI bot comment. CI status for `b7bf48bb` is unknown (no bot comment yet).
 - Should `OutageReport` FK have `ON DELETE CASCADE` to prevent orphaned records when outages are soft-deleted?
 - Is the `SuspectedOutageInfo` projection struct preferred for API surface control, or would reusing `*Outage` reduce type maintenance?
 - Should the response to `POST /report-suspected` return a narrow projection rather than the full `*types.Outage`?

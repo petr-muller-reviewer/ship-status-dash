@@ -55,27 +55,24 @@
     <tr><td>PR</td><td><a href="https://github.com/openshift-eng/ship-status-dash/pull/112">openshift-eng/ship-status-dash#112</a></td></tr>
     <tr><td>Title</td><td>TRT-2413: Add non-admin outage reporting</td></tr>
     <tr><td>Author</td><td>arnavmeduri</td></tr>
-    <tr><td>Head SHA</td><td><code>b7bf48bb99c9b28fbbd38af86de70f74d509e739</code></td></tr>
+    <tr><td>Head SHA</td><td><code>d2bf5543ed9edf7301adbb2d0e4018661e904eb1</code></td></tr>
     <tr><td>Base</td><td><code>main</code></td></tr>
-    <tr><td>Reviewed at</td><td>2026-06-24T00:32:27Z</td></tr>
+    <tr><td>Reviewed at</td><td>2026-06-24T12:56:18Z</td></tr>
   </table>
-</div>
-
-<div class="ci-warning">
-  <strong>CI failure:</strong> <code>ci/prow/e2e</code> failed on commit <code>d2bb7fe</code> (openshift-ci bot, 2026-06-23T21:35). Cause unknown — may be transient or a real regression. CI status for <code>b7bf48bb</code> is not yet known (no bot comment as of refresh).
 </div>
 
 <div class="refresh-log">
   <strong>Refresh log</strong><br>
   <code>24a52576</code> &rarr; <code>d2bb7fe</code>: Address PR review feedback (+230/-263 across 16 files). Auto-resolve moved into <code>CreateOutage</code> tx; filtering reverted to repository layer with separate <code>GetActiveSuspectedOutage*</code> queries; pre-flight checks moved to handler; mock overridability added; endpoint renamed to <code>/report-suspected</code>; <code>ConfirmedAt</code> no longer set on community upgrade.<br>
-  <code>d2bb7fe</code> &rarr; <code>b7bf48bb</code>: Address additional PR review feedback (+7/-17 across 4 files). Extracted inline request body struct to <code>types.ReportSuspectedOutageRequest</code>; removed leftover comment; removed already-applied migration block from <code>cmd/migrate/main.go</code>; added <code>API_ENDPOINTS.md</code> entry. No active findings resolved; CodeRabbit confirmed race-window &rarr; 500 finding is still present.
+  <code>d2bb7fe</code> &rarr; <code>b7bf48bb</code>: Address additional PR review feedback (+7/-17 across 4 files). Extracted inline request body struct to <code>types.ReportSuspectedOutageRequest</code>; removed leftover comment; removed already-applied migration block from <code>cmd/migrate/main.go</code>; added <code>API_ENDPOINTS.md</code> entry.<br>
+  <code>b7bf48bb</code> &rarr; <code>d2bf554</code>: Removed <code>confirmed_at</code> checks from all suspected outage queries (+36/-26 across 4 files). Scope renamed <code>excludeUnconfirmedSuspected</code> &rarr; <code>excludeSuspected</code> (simple <code>severity != 'Suspected'</code>). <code>StatusFromOutages</code> updated: unconfirmed Degraded &rarr; Degraded status. E2e test fixed. All CI green.
 </div>
 
 <h1>PR #112 &mdash; TRT-2413: Add non-admin outage reporting</h1>
 
 <div class="verdict approve">
   <div class="verdict-label">Approve with minor fixes</div>
-  <p style="margin:0">The architecture refactoring in the feedback-response commit is an improvement overall: filtering is back in the repository layer where it belongs, auto-resolve is inside the transaction, and the mock is now overridable. Two new correctness issues introduced by the refactor need attention before merge: the transaction swallows auto-resolve errors (silent state inconsistency), and duplicate-report constraint violations in the race window return 500 instead of 409. The CI failure on this commit also needs investigation.</p>
+  <p style="margin:0">The architecture is solid: filtering is in the repository layer, auto-resolve is inside the transaction, the <code>ConfirmedAt</code> semantic simplification (severity alone distinguishes suspected from confirmed) is clean and well-tested. Two correctness issues remain: the transaction swallows auto-resolve errors (silent state inconsistency), and duplicate-report constraint violations in the race window return 500 instead of 409. All CI is green.</p>
 </div>
 
 <h2>What this PR does</h2>
@@ -84,7 +81,7 @@
   <li>Enforces one report per user per outage via a composite unique index on <code>outage_reports(outage_id, user)</code>; pre-flight checks in the handler gate on active outages and per-user duplicates.</li>
   <li>Upgrades suspected &rarr; Degraded (fires Slack) when report count reaches a per-subcomponent configurable threshold (default 3, normalized at config load).</li>
   <li>Auto-resolves suspected outages with no new reports in 24 h (background <code>SuspectedOutageExpiryChecker</code>, 30-min check interval) and, inside the <code>CreateOutage</code> transaction, whenever an admin creates a new outage on the same sub-component.</li>
-  <li>Hides suspected outages from outage-list APIs via <code>excludeUnconfirmedSuspected</code> scope; reflects them in status endpoints via dedicated <code>GetActiveSuspectedOutage*</code> queries and a <code>SuspectedReportsBanner</code> frontend component.</li>
+  <li>Hides suspected outages from outage-list APIs via <code>excludeSuspected</code> scope (simple <code>severity != 'Suspected'</code> filter); reflects them in status endpoints via dedicated <code>GetActiveSuspectedOutage*</code> queries and a <code>SuspectedReportsBanner</code> frontend component.</li>
 </ul>
 <p style="font-size:14px;color:#555;"><strong>Since previous review (24a5257 &rarr; d2bb7fe):</strong></p>
 <ul style="font-size:14px;color:#555;">
@@ -97,6 +94,12 @@
   <li>Inline request body struct extracted to <code>types.ReportSuspectedOutageRequest</code> in <code>pkg/types/api.go</code> (cleaner, testable, documented).</li>
   <li>Leftover dangling comment removed from <code>handlers.go:CreateOutageJSON</code>; already-applied <code>added_by</code> migration block removed from <code>cmd/migrate/main.go</code>.</li>
   <li>No active findings addressed; CodeRabbit re-flagged the race-window &rarr; 500 issue as a duplicate (still open). Two new findings added: full outage response shape and loop variable shadowing.</li>
+</ul>
+<p style="font-size:14px;color:#555;"><strong>Since previous review (b7bf48bb &rarr; d2bf554):</strong></p>
+<ul style="font-size:14px;color:#555;">
+  <li>Removed <code>confirmed_at IS NULL</code> checks from all suspected outage queries in <code>outage_repository.go</code> and <code>outage_manager.go</code>. Scope renamed <code>excludeUnconfirmedSuspected</code> &rarr; <code>excludeSuspected</code> with simpler <code>severity != 'Suspected'</code> filter.</li>
+  <li><code>StatusFromOutages</code> updated: unconfirmed Degraded outages (community-reported that hit threshold) now treated as Degraded, not Suspected. New unit test covers this behavior.</li>
+  <li>E2e test fixed; all CI green on <code>d2bf554</code>.</li>
 </ul>
 
 <h2>Findings</h2>
@@ -193,18 +196,6 @@ if <span class="hl">err == gorm.ErrRecordNotFound</span> {</pre>
   <p>Plain function with <code>outagesEndpoint</code> in the dep array. Works because URL params are stable, but fragile if any captured value becomes unstable.</p>
 </div>
 
-<h3 style="margin-top:24px">Questions</h3>
-
-<div class="finding question">
-  <div class="finding-title"><span class="severity-badge badge-question">question</span> ConfirmedAt no longer set when suspected upgrades to Degraded &mdash; intentional?</div>
-  <div class="finding-where"><code>pkg/outage/outage_manager.go:334</code></div>
-  <p>Community-upgraded Degraded outages now have <code>ConfirmedAt == null</code>. Previously <code>ConfirmedAt</code> was set on upgrade. Downstream logic checking <code>ConfirmedAt.Valid</code> to distinguish admin-confirmed from community-upgraded outages cannot now make that distinction. If an admin subsequently confirms the outage via the UI, does <code>ConfirmedAt</code> get set at that point?</p>
-  <pre>if count &gt;= int64(threshold) &amp;&amp; activeOutage.Severity == types.SeveritySuspected {
-    activeOutage.Severity = types.SeverityDegraded
-    <span class="hl">// activeOutage.ConfirmedAt = sql.NullTime{Time: time.Now(), Valid: true}  -- removed</span>
-    if err := outageRepo.SaveOutage(&amp;activeOutage, user); err != nil {</pre>
-</div>
-
 <hr>
 
 <h2>Resolved since last review</h2>
@@ -224,13 +215,18 @@ if <span class="hl">err == gorm.ErrRecordNotFound</span> {</pre>
   <p>Architecture reverted: <code>GetActiveOutagesForComponent</code> restores <code>excludeUnconfirmedSuspected</code> scope. Suspected outages fetched separately via <code>GetActiveSuspectedOutagesForComponent</code> which preloads <code>Reports</code>. The Preload inconsistency no longer exists.</p>
 </div>
 
+<div class="finding resolved">
+  <div class="finding-title"><span class="severity-badge badge-resolved">resolved</span> ConfirmedAt no longer set when suspected upgrades to Degraded</div>
+  <p>Answered by af1188d + d2bf554. The approach is intentional: <code>ConfirmedAt</code> is reserved for admin confirmation. All <code>confirmed_at IS NULL</code> checks removed from suspected outage queries &mdash; the scope is now a simple <code>severity != 'Suspected'</code> filter. <code>StatusFromOutages</code> updated to treat unconfirmed Degraded as Degraded (not Suspected). New unit test covers this semantic. Unconfirmed non-Degraded outages (admin-created on <code>requires_confirmation</code> sub-components) still show as Suspected.</p>
+</div>
+
 <hr>
 
 <h2>Things I checked and was fine with</h2>
 <ul class="checked-list">
   <li>Transaction structure correct: Slack notification fires after commit, not inside it.</li>
   <li>Unique partial index for one-active-suspected-per-subcomponent via raw SQL in migrate.</li>
-  <li><code>excludeUnconfirmedSuspected</code> scope applied to all five relevant repository methods.</li>
+  <li><code>excludeSuspected</code> scope (formerly <code>excludeUnconfirmedSuspected</code>) applied to all five relevant repository methods.</li>
   <li><code>GetReportThreshold()</code> method removed; threshold normalized to <code>DefaultReportThreshold</code> at config load time &mdash; simpler and eliminates per-call method overhead.</li>
   <li>Expiry checker interval 5min &rarr; 30min: sensible operational change; interval is parameterized in unit tests so no test impact.</li>
   <li><code>SuspectedReportsBanner</code> switched from custom <code>Paper</code> to MUI <code>Alert</code> &mdash; cleaner and consistent with the rest of the UI.</li>
@@ -239,12 +235,14 @@ if <span class="hl">err == gorm.ErrRecordNotFound</span> {</pre>
   <li>E2e test updated for renamed endpoint; existing subtests preserved; <code>ConfirmedAt.Valid</code> assertion removed consistent with behavior change.</li>
   <li><code>TranslateError: true</code> comment added in <code>main.go</code> explaining requirement.</li>
   <li>Slack notification condition corrected: was checking <code>result.Outage.ConfirmedAt.Valid</code> (which is now always false after upgrade), now checks <code>result.Outage.Severity == SeverityDegraded</code> &mdash; correct.</li>
+  <li><code>confirmed_at IS NULL</code> removed from all suspected outage queries &mdash; consistent simplification; severity alone is the discriminator.</li>
+  <li><code>StatusFromOutages</code> correctly distinguishes unconfirmed Degraded (community-upgraded, shows Degraded) from unconfirmed non-Degraded (admin-created on <code>requires_confirmation</code> sub-component, shows Suspected).</li>
+  <li>New unit test <code>unconfirmed degraded outage shows degraded not suspected</code> covers the key semantic change.</li>
+  <li>All CI green on <code>d2bf554</code>: unit, lint, images, e2e.</li>
 </ul>
 
 <h2>Open questions for the author</h2>
 <ul>
-  <li>Is <code>ConfirmedAt</code> intentionally not set when community reports upgrade suspected &rarr; Degraded? What distinguishes such outages from admin-created unconfirmed outages downstream?</li>
-  <li>Is the <code>ci/prow/e2e</code> failure on <code>d2bb7fe</code> a transient CI issue or a real regression? The failing test name wasn't identified in the bot comment. CI status for <code>b7bf48bb</code> is not yet known.</li>
   <li>Should the auto-resolve inside <code>CreateOutage</code> propagate errors to roll back, rather than swallowing them?</li>
   <li>Should a concurrent duplicate-report unique violation map to 409 (restore a version of <code>isUniqueViolation</code> + typed error in the manager), rather than 500?</li>
   <li>Is the <code>SuspectedOutageInfo</code> projection struct preferred for API surface control, or would reusing <code>*Outage</code> reduce type maintenance?</li>
